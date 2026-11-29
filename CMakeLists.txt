@@ -175,12 +175,18 @@ add_library(ofxhost_platform STATIC
   src/platform/Console.cpp
   src/platform/EmbeddedResource.cpp
   src/platform/Http.cpp
+  src/platform/HttpDownload.cpp
+  src/platform/UpdateInstall.cpp
   src/platform/Paths.cpp
   src/platform/SystemUiFont.cpp
   src/platform/Report.cpp
 )
 if(APPLE)
-  target_sources(ofxhost_platform PRIVATE src/platform/HttpApple.mm)
+  target_sources(ofxhost_platform PRIVATE
+    src/platform/HttpApple.mm
+    src/platform/HttpDownloadApple.mm
+    src/platform/UpdateInstallApple.cpp
+  )
 endif()
 target_link_libraries(ofxhost_platform PUBLIC ofxhost_core)
 
@@ -283,6 +289,7 @@ add_library(ofxhost_services STATIC
   src/services/ParamEdit.cpp
   src/services/PluginPresets.cpp
   src/services/UpdateCheck.cpp
+  src/services/UpdateDownload.cpp
   src/services/Filmstrip.cpp
   src/services/OpenWorker.cpp
   src/services/managers/chain/NodeGraphManager.cpp

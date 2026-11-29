@@ -93,10 +93,45 @@ bool readEntry(const JsonValue &entry, ReleaseEntry &out) {
   out.tag = tagValue->s;
   out.url = entry.text("html_url", std::string());
   out.createdAt = entry.text("created_at", std::string());
+  out.assets.clear();
+  const JsonValue *assets = entry.find("assets");
+  if (assets && assets->kind == JsonValue::Kind::Array) {
+    for (const JsonValue &listed : assets->arr) {
+      if (listed.kind != JsonValue::Kind::Object) continue;
+      ReleaseAsset asset;
+      asset.name = listed.text("name", std::string());
+      asset.url = listed.text("browser_download_url", std::string());
+      asset.size = listed.integer("size", 0);
+      if (asset.name.empty() || asset.url.empty()) continue;
+      out.assets.push_back(std::move(asset));
+    }
+  }
   return true;
 }
 
 }  // namespace
+
+std::string updateAssetName() {
+#if defined(_WIN32)
+  return "OfxHost-Windows-x64.exe";
+#elif defined(__APPLE__)
+#if defined(__aarch64__) || defined(__arm64__)
+  return "OfxHost-macOS-arm64.dmg";
+#else
+  return "OfxHost-macOS-x86_64.dmg";
+#endif
+#else
+  return "OfxHost-Linux-x86_64.AppImage";
+#endif
+}
+
+const ReleaseAsset *findUpdateAsset(const ReleaseEntry &release) {
+  const std::string wanted = updateAssetName();
+  for (const ReleaseAsset &asset : release.assets) {
+    if (asset.name == wanted) return &asset;
+  }
+  return nullptr;
+}
 
 bool sameVersionText(const std::string &tag, const std::string &version) {
   size_t start = 0;
@@ -204,6 +239,12 @@ void UpdateCheck::runCheck(const std::string &currentVersion, UpdateChannel chan
     else read = parseReleaseResponse(answer.body, newest);
     next.tag = newest.tag;
     next.url = newest.url;
+    const ReleaseAsset *asset = findUpdateAsset(newest);
+    if (asset) {
+      next.assetName = asset->name;
+      next.assetUrl = asset->url;
+      next.assetSize = asset->size;
+    }
     if (!read) {
       next.state = State::Failed;
       next.failure = "the release list could not be read";
@@ -234,5 +275,8 @@ void UpdateCheck::pump() {
   checkedChannel = pending.channel;
   latestTag = pending.tag;
   releaseUrl = pending.url;
+  assetName = pending.assetName;
+  assetUrl = pending.assetUrl;
+  assetSize = pending.assetSize;
   failure = pending.failure;
 }

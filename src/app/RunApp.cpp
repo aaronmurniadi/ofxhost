@@ -11,11 +11,13 @@
 #include "platform/Report.h"
 #include "engine/RenderWorker.h"
 #include "services/UpdateCheck.h"
+#include "platform/UpdateInstall.h"
 #include "ui/ImGuiBackend.h"
 #include "ui/UiFrame.h"
 
 #include <GLFW/glfw3.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -54,6 +56,10 @@ static std::string glfwErrorText() {
 }
 
 int runApp(const std::string &optionalPath) {
+  // A previous update renamed the old executable or app bundle aside. Remove it
+  // now, while this process does not hold it.
+  cleanupPreviousUpdate();
+
   if (!glfwInit()) {
     reportFatalError("OfxHost could not start the window system: " + glfwErrorText());
     return 1;
@@ -137,7 +143,7 @@ int runApp(const std::string &optionalPath) {
   });
   glfwSetWindowUserPointer(app.window, &app);
 
-  while (!glfwWindowShouldClose(app.window)) {
+  while (!glfwWindowShouldClose(app.window) && !app.restartRequested) {
     glfwPollEvents();
     // Applies a decode that finished this frame, so the interface keeps drawing
     // while a RAW develops instead of blocking on it.
@@ -145,6 +151,7 @@ int runApp(const std::string &optionalPath) {
     app.render.pumpUpload(app.previewTexture);
     pumpFilmstripThumbs(app.filmstrip);
     app.updateManager->pump();
+    app.updateDownload.pump();
 
     // Rebuild the font atlas between frames. The atlas owns the font objects the
     // previous frame referenced, so a rebuild during a frame leaves that frame
@@ -167,6 +174,9 @@ int runApp(const std::string &optionalPath) {
   }
 
   app.opener.wait();
+  // A download that is still running stops here, so its worker is joined before
+  // the window and the network handles go away.
+  app.updateDownload.cancel();
   app.render.stop();
   {
     std::lock_guard<std::mutex> lock(app.filmstrip.mutex);
@@ -187,5 +197,9 @@ int runApp(const std::string &optionalPath) {
 #endif
   glfwDestroyWindow(app.window);
   glfwTerminate();
+
+  // The new version is in place; start it after this one has released the window.
+  if (app.restartRequested && !relaunchApplication())
+    std::fprintf(stderr, "warning: the new version could not be started\n");
   return 0;
 }

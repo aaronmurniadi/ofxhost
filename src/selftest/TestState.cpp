@@ -555,6 +555,28 @@ int testUpdateVersionOrdering() {
   if (parseReleaseResponse("{\"message\":\"API rate limit exceeded\"}", one))
     return fail("release: rate limit answer accepted");
 
+  // A release names the files it carries. The host installs the one that fits
+  // the running platform, and a release without it still opens its page.
+  static const char *kAssetRelease =
+      "{\"tag_name\":\"v1.0.4\",\"html_url\":\"https://github.com/aaronmurniadi/ofxhost/releases/tag/v1.0.4\","
+      "\"assets\":["
+      "{\"name\":\"OfxHost-macOS-arm64.dmg\",\"browser_download_url\":\"https://example/a.dmg\",\"size\":11},"
+      "{\"name\":\"OfxHost-macOS-x86_64.dmg\",\"browser_download_url\":\"https://example/i.dmg\",\"size\":12},"
+      "{\"name\":\"OfxHost-Windows-x64.exe\",\"browser_download_url\":\"https://example/w.exe\",\"size\":13},"
+      "{\"name\":\"OfxHost-Linux-x86_64.AppImage\",\"browser_download_url\":\"https://example/l.AppImage\","
+      "\"size\":14}]}";
+  ReleaseEntry withAssets;
+  if (!parseReleaseResponse(kAssetRelease, withAssets) || withAssets.assets.size() != 4)
+    return fail("release: assets were not read");
+  const ReleaseAsset *platformAsset = findUpdateAsset(withAssets);
+  if (!platformAsset || platformAsset->name != updateAssetName())
+    return fail("release: the platform package was not chosen");
+  if (platformAsset->url.empty() || platformAsset->size <= 0)
+    return fail("release: the chosen package has no url or size");
+  if (findUpdateAsset(one) != nullptr) return fail("release: a release with no assets picked one");
+  if (parseReleaseResponse("{\"assets\":[{\"name\":\"x\",\"browser_download_url\":\"u\"}]}", one))
+    return fail("release: assets without a tag were accepted");
+
   // The release list holds both kinds, newest first. A newer version wins, and a
   // pre-release wins a tie because the caller asked for pre-releases.
   ReleaseEntry newest, current;

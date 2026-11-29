@@ -9,6 +9,8 @@
 #include "ofx/OfxHost.h"
 #include "persist/ProjectPersist.h"
 #include "platform/SystemUiFont.h"
+#include "platform/UpdateInstall.h"
+#include "core/Version.h"
 #include "engine/RenderWorker.h"
 #include "services/UpdateCheck.h"
 #include "ui/Themes.h"
@@ -290,6 +292,40 @@ static std::string displayVersion(const std::string &tag) {
   return tag;
 }
 
+// True when "Download now" can install this build's package. reason explains why
+// not, so the modal can say it instead of offering a button that cannot work.
+static bool updateDownloadAllowed(App &app, std::string &reason) {
+  if (app.updates.assetUrl.empty()) {
+    reason = "This release has no package for this platform. Use the release page.";
+    return false;
+  }
+  if (isDevelopmentBuild()) {
+    reason = "This is a development build. Download the release from the release page.";
+    return false;
+  }
+  reason = updateInstallBlocker();
+  return reason.empty();
+}
+
+static void startUpdateDownload(App &app) {
+  app.updateDownload.start(app.updates.latestTag, app.updates.assetUrl, app.updates.assetName,
+                           app.updates.assetSize);
+  app.updateReadyPrompted = false;
+  if (!app.updateModalOpen) app.showUpdateModal = true;
+}
+
+static std::string byteSizeText(long long bytes) {
+  char text[64];
+  constexpr double kMiB = 1024.0 * 1024.0;
+  if ((double)bytes >= kMiB * 1024.0)
+    std::snprintf(text, sizeof text, "%.1f GB", (double)bytes / (kMiB * 1024.0));
+  else if ((double)bytes >= kMiB)
+    std::snprintf(text, sizeof text, "%.1f MB", (double)bytes / kMiB);
+  else
+    std::snprintf(text, sizeof text, "%lld KB", (long long)((bytes + 1023) / 1024));
+  return text;
+}
+
 // The update section: what the check does, and the answer of the last one. Every
 // line names the channel and the version, so a result that was measured against
 // the other channel is never read as the current state.
@@ -351,9 +387,27 @@ static void drawUpdatesSettings(App &app) {
   if (checking) ImGui::BeginDisabled();
   if (ImGui::Button("Check now")) app.updateManager->startCheck(hostVersion(), app.gui.updateChannel);
   if (checking) ImGui::EndDisabled();
-  if (app.updates.state == UpdateCheck::State::Available && !app.updates.releaseUrl.empty()) {
-    ImGui::SameLine();
-    if (ImGui::Button("Open release page")) openUrl(app.updates.releaseUrl);
+  if (app.updates.state == UpdateCheck::State::Available) {
+    const UpdateDownload::State download = app.updateDownload.state;
+    const bool idle = download == UpdateDownload::State::Idle || download == UpdateDownload::State::Failed;
+    std::string reason;
+    const bool allowed = idle && updateDownloadAllowed(app, reason);
+    if (!allowed) ImGui::BeginDisabled();
+    if (ImGui::Button("Download update")) startUpdateDownload(app);
+    if (!allowed) ImGui::EndDisabled();
+    if (!app.updates.releaseUrl.empty()) {
+      ImGui::SameLine();
+      if (ImGui::Button("Open release page")) openUrl(app.updates.releaseUrl);
+    }
+    if (download == UpdateDownload::State::Downloading)
+      ImGui::TextDisabled("Downloading %s...", app.updateDownload.assetName.c_str());
+    else if (download == UpdateDownload::State::Installing)
+      ImGui::TextDisabled("Installing the update...");
+    else if (download == UpdateDownload::State::Ready)
+      ImGui::TextUnformatted("The update is installed. Restart OfxHost to use it.");
+    else if (download == UpdateDownload::State::Failed)
+      ImGui::TextDisabled("The update failed: %s", app.updateDownload.error.c_str());
+    if (idle && !allowed) ImGui::TextDisabled("%s", reason.c_str());
   }
 }
 
@@ -496,6 +550,93 @@ static void drawSidecarPrompt(App &app) {
   ImGui::EndPopup();
 }
 
+// A newer release is on screen as soon as the start-up check names it. The modal
+// offers the release page or a download that installs over this copy, then turns
+// into the restart prompt. Hiding it while the download runs is allowed; the
+// window comes back when the update is ready.
+static void drawUpdateModal(App &app) {
+  if (app.updates.state == UpdateCheck::State::Available && !app.updates.latestTag.empty() &&
+      app.announcedUpdateTag != app.updates.latestTag) {
+    app.announcedUpdateTag = app.updates.latestTag;
+    app.showUpdateModal = true;
+  }
+  if (app.updateDownload.state == UpdateDownload::State::Ready && !app.updateReadyPrompted) {
+    app.updateReadyPrompted = true;
+    app.showUpdateModal = true;
+  }
+  if (app.showUpdateModal) {
+    ImGui::OpenPopup("Update Available");
+    app.showUpdateModal = false;
+    app.updateModalOpen = true;
+  }
+  if (!app.updateModalOpen) return;
+  if (!ImGui::BeginPopupModal("Update Available", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    app.updateModalOpen = false;
+    return;
+  }
+
+  ImGui::Text("Version %s is available.", displayVersion(app.updates.latestTag).c_str());
+  ImGui::TextDisabled("You are running version %s.", hostVersion().c_str());
+  ImGui::Spacing();
+
+  const UpdateDownload::State download = app.updateDownload.state;
+  if (download == UpdateDownload::State::Downloading) {
+    const float fraction =
+        app.updateDownload.total > 0
+            ? (float)((double)app.updateDownload.received / (double)app.updateDownload.total)
+            : -1.0f * (float)ImGui::GetTime();
+    ImGui::ProgressBar(fraction, ImVec2(320.0f, 0.0f),
+                       app.updateDownload.total > 0 ? nullptr : "Downloading...");
+    if (app.updateDownload.total > 0)
+      ImGui::TextDisabled("%s of %s", byteSizeText(app.updateDownload.received).c_str(),
+                          byteSizeText(app.updateDownload.total).c_str());
+    ImGui::Spacing();
+    ImGui::TextUnformatted("The update installs when the download is complete.");
+  } else if (download == UpdateDownload::State::Installing) {
+    ImGui::TextUnformatted("Installing the update...");
+    ImGui::Spacing();
+  } else if (download == UpdateDownload::State::Ready) {
+    ImGui::TextWrapped("The update is installed. Restart OfxHost to use version %s.",
+                       displayVersion(app.updates.latestTag).c_str());
+    ImGui::Spacing();
+  } else {
+    if (download == UpdateDownload::State::Failed)
+      ImGui::TextColored(ImVec4(0.9f, 0.35f, 0.35f, 1.0f), "The update failed: %s",
+                         app.updateDownload.error.c_str());
+    std::string reason;
+    if (!updateDownloadAllowed(app, reason)) ImGui::TextDisabled("%s", reason.c_str());
+    ImGui::Spacing();
+  }
+
+  if (download == UpdateDownload::State::Ready) {
+    if (ImGui::Button("Restart now", ImVec2(150.0f, 0.0f))) {
+      app.restartRequested = true;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Later", ImVec2(100.0f, 0.0f))) ImGui::CloseCurrentPopup();
+  } else if (download == UpdateDownload::State::Downloading ||
+             download == UpdateDownload::State::Installing) {
+    if (ImGui::Button("Hide", ImVec2(100.0f, 0.0f))) ImGui::CloseCurrentPopup();
+    ImGui::SameLine();
+    ImGui::TextDisabled("The update continues in the background.");
+  } else {
+    std::string reason;
+    const bool allowed = updateDownloadAllowed(app, reason);
+    if (!allowed) ImGui::BeginDisabled();
+    if (ImGui::Button("Download now", ImVec2(150.0f, 0.0f))) startUpdateDownload(app);
+    if (!allowed) ImGui::EndDisabled();
+    ImGui::SameLine();
+    const bool hasPage = !app.updates.releaseUrl.empty();
+    if (!hasPage) ImGui::BeginDisabled();
+    if (ImGui::Button("Open release page", ImVec2(170.0f, 0.0f))) openUrl(app.updates.releaseUrl);
+    if (!hasPage) ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Later", ImVec2(100.0f, 0.0f))) ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
+}
+
 void drawUiFrame(App &app) {
   if (app.gui.themeApplyPending) {
     applyTheme(app.gui.themeIndex);
@@ -600,4 +741,5 @@ void drawUiFrame(App &app) {
   drawExportDialog(app);
   drawSettingsModal(app);
   drawDevBuildWarning(app);
+  drawUpdateModal(app);
 }

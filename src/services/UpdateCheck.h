@@ -29,13 +29,30 @@ bool versionParts(const std::string &text, std::vector<int> &parts);
 // text with no number sorts before a numbered version.
 int compareVersions(const std::string &left, const std::string &right);
 
+// One downloadable file of a release, as the GitHub API lists it.
+struct ReleaseAsset {
+  std::string name;
+  std::string url;   // browser_download_url
+  long long size = 0;
+};
+
 // A release as the GitHub API lists it. createdAt holds the API text unchanged,
 // because the caller only ever compares two times from the same answer.
 struct ReleaseEntry {
   std::string tag;
   std::string url;
   std::string createdAt;
+  std::vector<ReleaseAsset> assets;
 };
+
+// The package name this build installs: a dmg on macOS (one per architecture),
+// the single executable on Windows, and the AppImage on Linux.
+std::string updateAssetName();
+
+// The package for this build in the release, or nullptr when the release does
+// not carry one. A release without a package is still offered, because its page
+// is where a manual download happens.
+const ReleaseAsset *findUpdateAsset(const ReleaseEntry &release);
 
 // Reads "tag_name" and "html_url" from the JSON body of one GitHub release.
 // Returns false when the body is not a release object, which is what a
@@ -71,6 +88,10 @@ struct UpdateCheck {
   UpdateChannel checkedChannel = UpdateChannel::Stable;  // what the last check looked for
   std::string latestTag;   // tag of the newest release the API named
   std::string releaseUrl;  // its page, for the "open release page" button
+  // The package of that release for this build, empty when it has none.
+  std::string assetName;
+  std::string assetUrl;
+  long long assetSize = 0;
   std::string failure;     // why the last check produced no answer
 
   UpdateCheck() = default;
@@ -97,6 +118,9 @@ struct UpdateCheck {
     UpdateChannel channel = UpdateChannel::Stable;
     std::string tag;
     std::string url;
+    std::string assetName;
+    std::string assetUrl;
+    long long assetSize = 0;
     std::string failure;
   };
 
