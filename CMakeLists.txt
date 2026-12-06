@@ -180,6 +180,7 @@ add_library(ofxhost_platform STATIC
   src/platform/Paths.cpp
   src/platform/SystemUiFont.cpp
   src/platform/Report.cpp
+  src/platform/SpektraCrashWorkaround.cpp
 )
 if(APPLE)
   target_sources(ofxhost_platform PRIVATE

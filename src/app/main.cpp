@@ -3,6 +3,7 @@
 #include "app/RunApp.h"
 #include "platform/Console.h"
 #include "platform/Report.h"
+#include "platform/SpektraCrashWorkaround.h"
 #ifdef OFX_SELFTEST_IN_APP
 #include "selftest/Selftest.h"
 #endif
@@ -53,6 +54,9 @@ int main(int argc, char **argv) {
   }
   std::string path;
   if (argc > 1 && argv[1][0] != '-') path = argv[1];
+  // Before any plugin is mapped. A recorded crash forces the pipeline cache off,
+  // and the handler restarts the process if the compiler faults again.
+  installSpektrafilmCrashWorkaround(argc, argv);
   try {
     return runApp(path);
   } catch (const std::exception &e) {

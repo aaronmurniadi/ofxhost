@@ -9,6 +9,7 @@
 #include "services/NodeGraph.h"
 #include "ofx/OfxHost.h"
 #include "platform/Report.h"
+#include "platform/SpektraCrashWorkaround.h"
 #include "engine/RenderWorker.h"
 #include "services/UpdateCheck.h"
 #include "platform/UpdateInstall.h"
@@ -132,6 +133,10 @@ int runApp(const std::string &optionalPath) {
     app.reportStatus("No OFX filter plugins found in the default OFX path or OFX_PLUGIN_PATH");
   else
     app.reportStatus("Add plugins with + to build a processing chain.");
+  if (spektrafilmPipelineCacheJustRecovered())
+    app.reportStatus(
+        "Spektrafilm Metal pipeline cache is off after a compiler crash. OfxHost restarted with "
+        "SPEKTRAFILM_PIPELINE_CACHE=0.");
   if (!optionalPath.empty()) app.documents->openPath(optionalPath);
 
   app.render.start();
