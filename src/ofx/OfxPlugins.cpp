@@ -124,15 +124,18 @@ using OfxPluginGetFn = OfxPlugin *(*)(int);
 // Registers every OFX filter plugin that the given entry points enumerate. Both
 // a plugin file and an effect linked into this executable come through here, so
 // the descriptor handling has one implementation.
-static void registerPlugins(OfxPluginCountFn count, OfxPluginGetFn get) {
+static void registerPlugins(OfxPluginCountFn count, OfxPluginGetFn get, const std::string &bundlePath = {}) {
   for (int i = 0, n = count(); i < n; ++i) {
     OfxPlugin *p = get(i);
     if (!p || !p->setHost || !p->mainEntry || strcmp(p->pluginApi, kOfxImageEffectPluginApi) != 0) continue;
     p->setHost(&gOfxHost);
     if (!ofxActionOk(callAction(p, kOfxActionLoad, nullptr))) continue;
-     auto base = std::make_unique<Effect>();
-     propSetString(H(&base->props), kOfxPropType, 0, kOfxTypeImageEffect);
-     if (!ofxActionOk(callAction(p, kOfxActionDescribe, base.get()))) continue;
+    auto base = std::make_unique<Effect>();
+    propSetString(H(&base->props), kOfxPropType, 0, kOfxTypeImageEffect);
+    if (!bundlePath.empty()) {
+      propSetString(H(&base->props), kOfxPluginPropFilePath, 0, bundlePath.c_str());
+    }
+    if (!ofxActionOk(callAction(p, kOfxActionDescribe, base.get()))) continue;
     const bool metalCapable = sprop(base->props, kOfxImageEffectPropMetalRenderSupported) == "true";
     if (metalCapable) std::fprintf(stderr, "[metal] plugin '%s' declares Metal render support\n", p->pluginIdentifier);
     bool filter = false;
@@ -163,7 +166,7 @@ static void loadBundle(const fs::path &bundle) {
   auto get = reinterpret_cast<OfxPluginGetFn>(sym(lib, "OfxGetPlugin"));
   if (!count || !get) return;
   if (setHost) setHost(&gOfxHost);
-  registerPlugins(count, get);
+  registerPlugins(count, get, bundle.string());
 }
 
 // The bundled Transform and Auto Exposure effects are compiled into the Windows
